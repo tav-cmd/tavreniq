@@ -22,27 +22,34 @@ export async function ask({guild,channel,user,mode='public',prompt,displayName,s
     const old=conversations.get(key);
     const history=old && now-old.at<30*60000 ? old.messages : [];
     const contents=[...history,{role:'user',parts:[{text:prompt}]}];
-    const model=process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-    const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
-      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
-      signal:AbortSignal.timeout(45000),body:JSON.stringify({
-        systemInstruction:{parts:[{text:buildSystemInstruction({displayName,serverName})}]},
-        contents,generationConfig:{maxOutputTokens:1600}
-      })
+    const configuredModel=(process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
+    const requestBody=JSON.stringify({
+      systemInstruction:{parts:[{text:buildSystemInstruction({displayName,serverName})}]},
+      contents,generationConfig:{maxOutputTokens:1600}
     });
+    const callModel=async model=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
+      signal:AbortSignal.timeout(30000),body:requestBody
+    });
+    let response=await callModel(configuredModel);
+    // If the hosting variable contains a retired/invalid model name, try the current stable Flash once.
+    if(response.status===404 && configuredModel!=='gemini-3.8-flash') {
+      console.warn(`Gemini model ${configuredModel} returned 404; retrying with gemini-3.8-flash.`);
+      response=await callModel('gemini-3.8-flash');
+    }
     if(!response.ok) {
       let apiError = '';
       try {
         const errorBody = await response.json();
         apiError = errorBody?.error?.message || errorBody?.message || '';
       } catch { /* Response may not contain JSON. */ }
-      // Log the provider's diagnostic without logging credentials or request headers.
       const safeDetail = String(apiError || response.statusText || 'No provider detail returned').replace(/[\\r\\n]+/g, ' ').slice(0, 700);
       console.error(`Gemini request failed: HTTP ${response.status} — ${safeDetail}`);
       if(response.status===429) throw new Error('AI quota or rate limit reached. Try again later.');
-      if(response.status===400 && /API key|key not valid|invalid key/i.test(safeDetail)) throw new Error('Gemini rejected the API key. Check GEMINI_API_KEY in hosting settings.');
+      if(/API key|key not valid|invalid key|API_KEY_INVALID/i.test(safeDetail)) throw new Error('Gemini rejected the API key. Check GEMINI_API_KEY in hosting settings.');
+      if(response.status===404) throw new Error('Gemini model not found (HTTP 404). Check GEMINI_MODEL in hosting settings.');
       if(response.status===400 && /model|not found|unsupported/i.test(safeDetail)) throw new Error('Gemini rejected the model. Check GEMINI_MODEL in hosting settings.');
-      throw new Error(`Gemini API error (HTTP ${response.status}). Check hosting settings; the exact reason is logged in the console.`);
+      throw new Error(`Gemini API error (HTTP ${response.status}). See console for provider details.`);
     }
     const body=await response.json();
     const answer=body.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text || '').join('').trim();
