@@ -31,8 +31,18 @@ export async function ask({guild,channel,user,mode='public',prompt,displayName,s
       })
     });
     if(!response.ok) {
-      console.error(`Gemini request failed: HTTP ${response.status}`);
-      throw new Error(response.status===429?'AI quota or rate limit reached. Try again later.':'AI is unavailable. Check the API key and model in hosting settings.');
+      let apiError = '';
+      try {
+        const errorBody = await response.json();
+        apiError = errorBody?.error?.message || errorBody?.message || '';
+      } catch { /* Response may not contain JSON. */ }
+      // Log the provider's diagnostic without logging credentials or request headers.
+      const safeDetail = String(apiError || response.statusText || 'No provider detail returned').replace(/[\\r\\n]+/g, ' ').slice(0, 700);
+      console.error(`Gemini request failed: HTTP ${response.status} — ${safeDetail}`);
+      if(response.status===429) throw new Error('AI quota or rate limit reached. Try again later.');
+      if(response.status===400 && /API key|key not valid|invalid key/i.test(safeDetail)) throw new Error('Gemini rejected the API key. Check GEMINI_API_KEY in hosting settings.');
+      if(response.status===400 && /model|not found|unsupported/i.test(safeDetail)) throw new Error('Gemini rejected the model. Check GEMINI_MODEL in hosting settings.');
+      throw new Error(`Gemini API error (HTTP ${response.status}). Check hosting settings; the exact reason is logged in the console.`);
     }
     const body=await response.json();
     const answer=body.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text || '').join('').trim();
