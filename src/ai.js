@@ -31,11 +31,16 @@ export async function ask({guild,channel,user,mode='public',prompt,displayName,s
       method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
       signal:AbortSignal.timeout(30000),body:requestBody
     });
+    console.log(`Gemini request started (model: ${configuredModel}).`);
+    const requestStarted=Date.now();
     let response=await callModel(configuredModel);
+    console.log(`Gemini response received in ${Date.now()-requestStarted}ms (HTTP ${response.status}).`);
     // If the hosting variable contains a retired/invalid model name, try the current stable Flash once.
     if(response.status===404 && configuredModel!=='gemini-3.8-flash') {
       console.warn(`Gemini model ${configuredModel} returned 404; retrying with gemini-3.8-flash.`);
+      const fallbackStarted=Date.now();
       response=await callModel('gemini-3.8-flash');
+      console.log(`Gemini fallback response received in ${Date.now()-fallbackStarted}ms (HTTP ${response.status}).`);
     }
     if(!response.ok) {
       let apiError = '';
@@ -57,7 +62,9 @@ export async function ask({guild,channel,user,mode='public',prompt,displayName,s
     conversations.set(key,{at:Date.now(),messages:[...contents,{role:'model',parts:[{text:answer}]}].slice(-12)});
     return answer;
   } catch(error) {
-    if(error.name==='TimeoutError' || error.name==='AbortError') throw new Error('AI took too long to respond. Please try again.');
+    console.error(`Gemini request exception: ${error.name || 'Error'} — ${String(error.message || error).replace(/[\\r\\n]+/g,' ').slice(0,300)}`);
+    if(error.name==='TimeoutError' || error.name==='AbortError') throw new Error('Gemini request timed out. Check hosting network and model settings, then retry.');
+    if(error.name==='TypeError' && /fetch|network/i.test(error.message || '')) throw new Error('Could not connect to Gemini API. Check host networking and API key settings.');
     throw error;
   } finally {active.delete(key);}
 }
