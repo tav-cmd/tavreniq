@@ -22,7 +22,7 @@ export async function ask({guild,channel,user,mode='public',prompt,displayName,s
     const old=conversations.get(key);
     const history=old && now-old.at<30*60000 ? old.messages : [];
     const contents=[...history,{role:'user',parts:[{text:prompt}]}];
-    const model=process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model=process.env.GEMINI_MODEL || 'gemini-3.8-flash';
     const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
       method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
       signal:AbortSignal.timeout(45000),body:JSON.stringify({
